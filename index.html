@@ -37,6 +37,7 @@
   textarea { width: 100%; height: 100%; display: block; resize: none; padding: 1rem; border: 0; border-radius: inherit; background: var(--field); color: inherit; font: .875rem/1.5 ui-monospace, Menlo, monospace; }
   textarea:focus, input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   #count { margin-left: auto; color: var(--faint); font-size: .75rem; font-weight: 400; }
+  #share { margin-left: auto; padding: .25rem .625rem; }
   .drop { align-self: start; width: 100%; padding: .75rem; text-align: center; border: 2px dashed var(--border); border-radius: .75rem; color: var(--muted); font-size: .75rem; transition: .15s; }
   .drop:hover, .drop.over { border-color: var(--accent); }
   .drop.over { background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -159,7 +160,7 @@ class Window:
     </div>
   </section>
   <section class="card">
-    <h2>Docs Output</h2>
+    <h2>Docs Output<button id="share" hidden><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>Share as URL</button></h2>
     <div class="box preview" id="preview"></div>
     <div class="controls">
       <div>
@@ -341,6 +342,11 @@ ${toHtml(text)}
 
 const base = () => name.value.trim().replace(/\.(docx|html)$/i, "") || "document";
 
+// Share links keep the markdown in the #fragment, which browsers never send to the server
+const b64 = { alphabet: "base64url", omitPadding: true };
+const pack = async (text) => (await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("deflate-raw"))).bytes()).toBase64(b64);
+const unpack = async (data) => new Response(new Blob([Uint8Array.fromBase64(data, b64)]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+
 let timer;
 function flash(message, error = false) {
   status.textContent = message;
@@ -361,6 +367,7 @@ function render() {
   preview.innerHTML = md.value.trim() ? toHtml(md.value) : "";
   $("count").textContent = `${md.value.length} characters`;
   for (const b of document.querySelectorAll("button")) b.disabled = !md.value.trim();
+  $("share").hidden = md.value === md.defaultValue;
 }
 
 async function load(file) {
@@ -419,6 +426,23 @@ $("copy").addEventListener("click", async () => {
   }
 });
 
+$("share").addEventListener("click", async () => {
+  // Safari only allows clipboard writes that start in the click, so the item gets the link as a promise
+  const link = pack(md.value).then((data) => {
+    history.replaceState(null, "", `#md=${data}`);
+    return new Blob([location.href], { type: "text/plain" });
+  });
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": link })]);
+    flash("Link copied! Anyone with it can open this markdown.");
+  } catch (e) {
+    console.error(e);
+    flash("Failed to copy. Copy the link from the address bar instead.", true);
+  }
+});
+
+const shared = new URLSearchParams(location.hash.slice(1)).get("md");
+if (shared) md.value = await unpack(shared).catch((e) => (console.error(e), flash("This share link is broken", true), md.value));
 render();
 </script>
 </body>
