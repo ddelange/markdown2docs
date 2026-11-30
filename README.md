@@ -1,6 +1,6 @@
 # markdown2docs
 
-Convert markdown to .docx, .html or .pdf, or copy it formatted into Word, Google Docs or Gmail: https://delange.dev/markdown2docs
+Convert markdown to .docx, .html or .pdf, or copy it formatted into Word, Google Docs, Gmail or Teams: https://delange.dev/markdown2docs
 
 A single static `index.html` that runs fully in the browser, using [marked](https://github.com/markedjs/marked), [docx](https://github.com/dolanmiu/docx), [DOMPurify](https://github.com/cure53/DOMPurify) and [highlight.js](https://github.com/highlightjs/highlight.js) (browser build from `@highlightjs/cdn-assets`).
 A Content Security Policy blocks every request to another host.

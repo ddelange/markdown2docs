@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Markdown to Word, Google Docs & Gmail</title>
-<meta name="description" content="Convert markdown (from ChatGPT, Claude, Copilot) to .docx, .html or .pdf, or copy it formatted into Word, Google Docs or Gmail. Your data never leaves your browser.">
+<meta name="description" content="Convert markdown (from ChatGPT, Claude, Copilot) to .docx, .html or .pdf, or copy it formatted into Word, Google Docs, Gmail or Teams. Your data never leaves your browser.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z'/%3E%3Cpath d='M14 2v5a1 1 0 0 0 1 1h5M10 9H8M16 13H8M16 17H8'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -102,7 +102,7 @@
 <a class="corner" href="https://github.com/ddelange/markdown2docs" aria-label="View source on GitHub"><svg viewBox="0 0 250 250" aria-hidden="true"><path d="M0 0l115 115h15l12 27 108 108V0z"/><path class="octo" d="M128 109c-15-9-9-19-9-19 3-7 2-11 2-11-1-7 3-2 3-2 4 5 2 11 2 11-3 10 5 15 9 16"/><path class="octo" d="M115 115s4 2 5 0l14-14c3-2 6-3 8-3-8-11-15-24 2-41 5-5 10-7 16-7 1-2 3-7 12-11 0 0 5 3 7 16 4 2 8 5 12 9s7 8 9 12c14 3 17 7 17 7-4 8-9 11-11 11 0 6-2 11-7 16-16 16-30 10-41 2 0 3-1 7-5 11l-12 11c-1 1 1 5 1 5z"/></svg></a>
 <header>
   <h1>Markdown to Word, Google Docs & Gmail</h1>
-  <p>Paste or drop markdown. Download .docx, .html or .pdf, or copy it formatted into Word, Google Docs or a Gmail draft. <strong>Your data never leaves your browser.</strong></p>
+  <p>Paste or drop markdown. Download .docx, .html or .pdf, or copy it formatted into Word, Google Docs, a Gmail draft or a Teams message. <strong>Your data never leaves your browser.</strong></p>
 </header>
 <main>
   <section class="card">
@@ -420,7 +420,7 @@ $("copy").addEventListener("click", async () => {
       "text/html": new Blob([htmlDoc(md.value).replace(/<a href="#[^"]*"[^>]*>([\s\S]*?)<\/a>/g, "$1")], { type: "text/html" }),
       "text/plain": new Blob([md.value], { type: "text/plain" }),
     })]);
-    flash("Copied! Paste into Word, Google Docs or Gmail.");
+    flash("Copied! Paste into Word, Google Docs, Gmail or Teams.");
   } catch (e) {
     console.error(e);
     flash("Failed to copy. Try a download instead.", true);
