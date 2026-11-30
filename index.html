@@ -161,7 +161,7 @@ class Window:
     </div>
   </section>
   <section class="card">
-    <h2>Docs Output<button id="share" hidden><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>Share as URL</button></h2>
+    <h2>Docs Output<button id="share" title="Anyone with the link can open this markdown" hidden><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>Share as URL</button></h2>
     <div class="box preview" id="preview"></div>
     <div class="controls">
       <div>
@@ -357,6 +357,16 @@ function flash(message, error = false) {
   timer = setTimeout(() => (status.hidden = true), error ? 5000 : 3000);
 }
 
+// Copy buttons confirm on themselves, keeping their width so the layout holds still
+const check = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+function copied(button, label) {
+  button.original ??= button.innerHTML;
+  button.style.minWidth ||= `${button.offsetWidth}px`;
+  button.innerHTML = check + label;
+  clearTimeout(button.timer);
+  button.timer = setTimeout(() => ((button.innerHTML = button.original), (button.style.minWidth = "")), 2000);
+}
+
 function save(blob, filename) {
   const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: filename });
   a.click();
@@ -420,7 +430,7 @@ $("copy").addEventListener("click", async () => {
       "text/html": new Blob([htmlDoc(md.value).replace(/<a href="#[^"]*"[^>]*>([\s\S]*?)<\/a>/g, "$1")], { type: "text/html" }),
       "text/plain": new Blob([md.value], { type: "text/plain" }),
     })]);
-    flash("Copied! Paste into Word, Google Docs, Gmail or Teams.");
+    copied($("copy"), "Copied!");
   } catch (e) {
     console.error(e);
     flash("Failed to copy. Try a download instead.", true);
@@ -435,7 +445,7 @@ $("share").addEventListener("click", async () => {
   });
   try {
     await navigator.clipboard.write([new ClipboardItem({ "text/plain": link })]);
-    flash("Link copied! Anyone with it can open this markdown.");
+    copied($("share"), "Link copied!");
   } catch (e) {
     console.error(e);
     flash("Failed to copy. Copy the link from the address bar instead.", true);
