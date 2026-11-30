@@ -218,8 +218,9 @@ function highlight(text, lang = "") {
   return hljs.getLanguage(language) ? hljs.highlight(text, { language }).value : false;
 }
 marked.use({ renderer: { code({ text, lang }) {
+  // Teams drops a newline at either end of a pasted text node, so code lines break with <br>
   const html = highlight(text, lang);
-  return html !== false && `<pre><code class="hljs">${html}</code></pre>\n`;
+  return html !== false && `<pre><code class="hljs">${html.replaceAll("\n", "<br>")}</code></pre>\n`;
 } } });
 
 // highlight.js HTML as [text, color] pairs, each in the color of its innermost scope
