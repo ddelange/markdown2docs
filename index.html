@@ -34,7 +34,14 @@
   .card { min-width: 0; display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; background: var(--card); border-radius: 1rem; box-shadow: 0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px rgb(0 0 0 / .1); }
   .card > h2 { margin: 0; display: flex; align-items: center; gap: .5rem; font-size: 1.25rem; }
   .box { height: max(18rem, 60dvh); border: 1px solid var(--border); border-radius: .75rem; }
-  textarea { width: 100%; height: 100%; display: block; resize: none; padding: 1rem; border: 0; border-radius: inherit; background: var(--field); color: inherit; font: .875rem/1.5 ui-monospace, Menlo, monospace; }
+  /* The textarea types in transparent ink over a highlighted copy of its text, so both must wrap alike */
+  .editor { position: relative; --digits: 2; }
+  .editor pre, textarea { width: 100%; height: 100%; margin: 0; padding: 1rem 1rem 1rem calc(var(--digits) * 1ch + 1.5rem); border: 0; border-radius: inherit; font: .875rem/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: break-word; scrollbar-gutter: stable; }
+  .editor pre { position: absolute; inset: 0; overflow: hidden; background: var(--field); }
+  textarea { position: relative; display: block; resize: none; background: transparent; color: transparent; caret-color: var(--text); }
+  textarea::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+  textarea::placeholder { color: var(--faint); }
+  .ln { position: absolute; left: 0; width: calc(var(--digits) * 1ch + .75rem); text-align: right; color: var(--faint); opacity: .6; }
   textarea:focus, input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   #count { margin-left: auto; color: var(--faint); font-size: .75rem; font-weight: 400; }
   #share { margin-left: auto; padding: .25rem .625rem; }
@@ -107,7 +114,8 @@
 <main>
   <section class="card">
     <h2>Markdown Input<small id="count"></small></h2>
-    <div class="box">
+    <div class="box editor">
+      <pre id="hl" aria-hidden="true"></pre>
       <textarea id="md" spellcheck="false" aria-label="Markdown input" placeholder="# Title&#10;&#10;A paragraph with **bold** and *italic* text.">
 # Example [markdown2docs](https://delange.dev/markdown2docs/)
 
@@ -188,7 +196,7 @@ class Window:
 const { Document, Packer, Paragraph, TextRun, ExternalHyperlink, InternalHyperlink, Bookmark, Table, TableRow, TableCell, HeadingLevel, BorderStyle, ShadingType, WidthType } = docx;
 
 const $ = (id) => document.getElementById(id);
-const md = $("md"), preview = $("preview"), name = $("name"), status = $("status");
+const md = $("md"), hl = $("hl"), preview = $("preview"), name = $("name"), status = $("status");
 
 // marked keeps entities like &amp; verbatim in token text
 const decode = (s = "") => s.includes("&") ? new DOMParser().parseFromString(s, "text/html").body.textContent : s;
@@ -203,7 +211,7 @@ const palette = {
   purple: ["6f42c1", "title"],
   blue: ["005cc5", "attr attribute literal meta number operator variable selector-attr selector-class selector-id section"],
   navy: ["032f62", "regexp string"],
-  orange: ["e36209", "built_in symbol"],
+  orange: ["e36209", "built_in bullet symbol"],
   gray: ["6a737d", "comment code formula"],
   green: ["22863a", "name quote selector-tag selector-pseudo addition"],
   text: ["24292e", "subst emphasis strong"],
@@ -377,6 +385,11 @@ function save(blob, filename) {
 
 function render() {
   preview.innerHTML = md.value.trim() ? toHtml(md.value) : "";
+  // Absolute line numbers sit where their line starts, also above a wrapped line, and the trailing space keeps a final empty line
+  const lines = hljs.highlight(md.value, { language: "markdown" }).value.split("\n");
+  hl.parentNode.style.setProperty("--digits", Math.max(2, String(lines.length).length));
+  hl.innerHTML = lines.map((l, i) => `<span class="ln">${i + 1}</span>${l}`).join("\n") + " ";
+  hl.scrollTop = md.scrollTop;
   $("count").textContent = `${md.value.length} characters`;
   for (const b of document.querySelectorAll("button")) b.disabled = !md.value.trim();
   $("share").hidden = md.value === md.defaultValue;
@@ -391,6 +404,7 @@ async function load(file) {
 }
 
 md.addEventListener("input", render);
+md.addEventListener("scroll", () => (hl.scrollTop = md.scrollTop));
 $("file").addEventListener("change", (e) => load(e.target.files[0]));
 
 // Dropping a file anywhere would otherwise make the browser navigate away from the page
