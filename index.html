@@ -225,6 +225,11 @@ function highlight(text, lang = "") {
   const language = lang.match(/^\S*/)[0];
   return hljs.getLanguage(language) ? hljs.highlight(text, { language }).value : false;
 }
+// A newline in a paragraph becomes a line break, like in GitHub comments, but one right after a typed <br> adds no second break
+marked.use({ breaks: true, tokenizer: { tag(src) {
+  const raw = /^<br\b[^>]*> *\n/i.exec(src)?.[0];
+  return raw ? { type: "br", raw } : false;
+} } });
 marked.use({ renderer: { code({ text, lang }) {
   // Teams drops a newline at either end of a pasted text node, so code lines break with <br>
   const html = highlight(text, lang);
