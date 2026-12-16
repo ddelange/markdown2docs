@@ -271,14 +271,17 @@ function inline(tokens = [], style = {}) {
   });
 }
 
+// An item's first text shares the marker's paragraph, blocks after it go below, where inline() would glue them together
+const onMarker = (c, i, all) => /checkbox|html/.test(c.type) || (/text|paragraph|heading/.test(c.type) && c === all.find((o) => !/checkbox|html/.test(o.type)));
+
 function list(t, indent) {
   return t.items.flatMap((item, i) => [
     new Paragraph({
-      children: [new TextRun(t.ordered ? `${(t.start || 1) + i}. ` : item.task ? "" : "• "), ...item.tokens.filter((c) => c.type !== "list").flatMap((c) => inline(c.tokens ?? [c]))],
+      children: [new TextRun(t.ordered ? `${(t.start || 1) + i}. ` : item.task ? "" : "• "), ...item.tokens.filter(onMarker).flatMap((c) => inline(c.tokens ?? [c]))],
       spacing: { after: 80 },
       indent: { left: indent + 720, hanging: 360 },
     }),
-    ...item.tokens.filter((c) => c.type === "list").flatMap((c) => list(c, indent + 360)),
+    ...item.tokens.flatMap((c, i, all) => onMarker(c, i, all) ? [] : blocks([c], indent + (c.type === "list" ? 360 : 720))),
   ]);
 }
 
