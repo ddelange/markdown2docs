@@ -194,14 +194,16 @@ class Window:
 <script defer src="vendor/purify.min.js"></script>
 <script defer src="vendor/docx.iife.min.js"></script>
 <script defer src="vendor/highlight.min.js"></script>
+<script defer src="vendor/temml.min.js"></script>
 <script type="module">
-const { Document, Packer, Paragraph, TextRun, ExternalHyperlink, InternalHyperlink, Bookmark, Table, TableRow, TableCell, HeadingLevel, BorderStyle, ShadingType, WidthType } = docx;
+const { Document, Packer, Paragraph, TextRun, ExternalHyperlink, InternalHyperlink, Bookmark, ImportedXmlComponent, Table, TableRow, TableCell, HeadingLevel, BorderStyle, ShadingType, WidthType } = docx;
 
 const $ = (id) => document.getElementById(id);
 const md = $("md"), hl = $("hl"), preview = $("preview"), name = $("name"), status = $("status");
 
 // marked keeps entities like &amp; verbatim in token text
 const decode = (s = "") => s.includes("&") ? new DOMParser().parseFromString(s, "text/html").body.textContent : s;
+const escaped = (s) => s.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
 const shade = (fill) => ({ type: ShadingType.CLEAR, fill });
 const line = { style: BorderStyle.SINGLE, size: 1, color: "000000" };
 // TextRun option per inline html tag, size in half points
@@ -219,7 +221,14 @@ const palette = {
   text: ["24292e", "subst emphasis strong"],
 };
 const hlCss = Object.entries(palette).map(([name, [hex, scopes]]) => `${scopes.replace(/\S+/g, ".hljs-$&").replaceAll(" ", ", ")} { color: var(--hl-${name}, #${hex}); }`).join("\n");
-document.head.append(Object.assign(document.createElement("style"), { textContent: hlCss }));
+// What MathML leaves to CSS: the columns of aligned equations, in Chrome only by its own values, and the line through \cancel
+const mathCss = `.tml-left { text-align: left; text-align: -webkit-left; }
+.tml-right { text-align: right; text-align: -webkit-right; }
+menclose { background: linear-gradient(var(--strike), transparent calc(50% - .5px), currentColor 0 calc(50% + .5px), transparent 0); }
+menclose[notation^=up] { --strike: to bottom right; }
+menclose[notation^=down] { --strike: to bottom left; }
+menclose[notation^=horizontal] { --strike: to bottom; }`;
+document.head.append(Object.assign(document.createElement("style"), { textContent: hlCss + mathCss }));
 const scopeColor = (scope) => Object.values(palette).find(([, scopes]) => scopes.split(" ").includes(scope))?.[0];
 
 // Only fences naming a known language get colors, like on GitHub
@@ -243,12 +252,118 @@ marked.use({ renderer: { code({ text, lang }) {
   return html !== false && `<pre><code class="hljs">${html.replaceAll("\n", "<br>")}</code></pre>\n`;
 } } });
 
+// Formulas between $…$ or \(…\), and on lines of their own between $$…$$, \[…\] or in a ```math fence
+// Like in pandoc, single dollars hug their formula and no digit follows them, so prices stay text. So does invalid LaTeX.
+const math = (level, start, rule) => ({ name: "math", level, start: (src) => src.search(start), renderer: (t) => (t.block ? `<p>${t.mathml}</p>\n` : t.mathml), tokenizer(src) {
+  const [raw, ...groups] = rule.exec(src) ?? [], tex = groups.find(Boolean);
+  if (!tex || /\n\s*\n/.test(tex)) return;
+  try {
+    // Word imports pasted formulas only with the xmlns that xml: true adds
+    const block = level === "block";
+    return { type: "math", raw, block, mathml: temml.renderToString(tex, { displayMode: block || raw.startsWith("$$"), xml: true, throwOnError: true }) };
+  } catch {}
+} });
+marked.use({ extensions: [
+  math("block", /\n {0,3}(?:\$\$|\\\[)/, /^ {0,3}(?:\$\$([^]+?)\$\$|\\\[([^]+?)\\\]|```math *\n([^]+?)\n *```) *(?:\n+|$)/),
+  math("inline", /\$|\\\(/, /^(?:\$\$([^]+?)\$\$|\\\(([^]+?)\\\)|\$(?!\s)((?:\\[^]|[^\\$])+?)(?<!\s)\$(?!\d))/),
+] });
+
 // highlight.js HTML as [text, color] pairs, each in the color of its innermost scope
 function colored(html) {
   const pairs = [];
   const walk = (node, color) => node.childNodes.forEach((n) => n.nodeType === Node.TEXT_NODE ? pairs.push([n.data, color]) : walk(n, scopeColor(n.classList[0]?.slice(5)) ?? color));
   walk(new DOMParser().parseFromString(html, "text/html").body, "333333");
   return pairs;
+}
+
+// OMML, the equation markup of Word, as XML strings
+const om = (tag, ...children) => `<m:${tag}>${children.join("")}</m:${tag}>`;
+const val = (tag, value) => `<m:${tag} m:val="${value}"/>`;
+// docx drops imported text of only spaces, so that gets a zero width one too
+const run = (s, props) => s && om("r", props ? om("rPr", props) : "", `<m:t xml:space="preserve">${escaped(s)}${s.trim() ? "" : "\u200b"}</m:t>`);
+// Word draws a dotted box for an empty argument, so that gets a zero width space
+const arg = (tag, xml) => om(tag, xml || run("\u200b"));
+
+// Combining characters of the accents that Temml writes as spacing ones
+const accents = { "ˆ": "\u0302", "~": "\u0303", "˙": "\u0307", "¨": "\u0308", "→": "\u20d7", "ˇ": "\u030c", "´": "\u0301", "`": "\u0300", "˘": "\u0306", "˚": "\u030a" };
+const bare = (n) => n.localName === "mrow" && n.children.length === 1 && !n.style.border ? bare(n.children[0]) : n;
+const fence = (n, form) => n?.getAttribute("fence") && n.getAttribute("form") !== form && n.getAttribute("stretchy") !== "false" && !n.hasAttribute("minsize");
+
+function row(nodes) {
+  nodes = nodes.map(bare);
+  const next = () => {
+    const n = nodes.shift();
+    if (!n) return "";
+    // A sum or integral takes its limits and what it applies to
+    const scripted = /^m(sub|sup|under|over)/.test(n.localName), sign = scripted ? n.children[0] : n;
+    if (sign.localName !== "mo" || !/^[∏∐∑∫-∳⋀-⋃⨀-⨌]$/.test(sign.textContent)) return omml(n);
+    const [a, b] = scripted ? [...n.children].slice(1).map(omml) : [], [sub, sup] = /^m(sup|over)$/.test(n.localName) ? ["", a] : [a, b];
+    while (nodes[0]?.localName === "mspace") nodes.shift();
+    return om("nary", om("naryPr", val("chr", sign.textContent), val("limLoc", /under|over/.test(n.localName) ? "undOvr" : "subSup"), val("subHide", +!sub), val("supHide", +!sup)), om("sub", sub), om("sup", sup), arg("e", next()));
+  };
+  let xml = "";
+  while (nodes.length) xml += next();
+  return xml;
+}
+
+// Temml's MathML as OMML. Colors and sizes get lost, and elements without a case pass on their children.
+function omml(n) {
+  const kids = [...n.children], [a, b, c] = kids, text = n.textContent;
+  switch (n.localName) {
+    // Word sets letters in italics, names like sin are upright
+    case "mi": return run(text, (text.length > 1 && /^\w/.test(text) || n.getAttribute("mathvariant") === "normal") && val("sty", "p"));
+    case "mn": return run(text);
+    case "mo": return run(text.replace("\u2061", ""));
+    case "mtext": return run(text, "<m:nor/>");
+    case "mspace": {
+      const em = parseFloat(n.getAttribute("width"));
+      return run(em >= 1 ? "\u2003".repeat(em) : em > 0 ? "\u2009" : "");
+    }
+    case "msup": return om("sSup", arg("e", omml(a)), arg("sup", omml(b)));
+    case "msub": return om("sSub", arg("e", omml(a)), arg("sub", omml(b)));
+    // The base with any scripts behind it, then the two in front of it
+    case "mmultiscripts": return om("sPre", arg("sub", omml(kids.at(-2))), arg("sup", omml(kids.at(-1))), arg("e", kids.length > 4 ? om("sSubSup", arg("e", omml(a)), arg("sub", omml(b)), arg("sup", omml(c))) : omml(a)));
+    case "msubsup": return om("sSubSup", arg("e", omml(a)), arg("sub", omml(b)), arg("sup", omml(c)));
+    case "mfrac": return om("f", om("fPr", val("type", parseFloat(n.getAttribute("linethickness")) === 0 ? "noBar" : "bar")), arg("num", omml(a)), arg("den", omml(b)));
+    case "msqrt": return om("rad", om("radPr", val("degHide", 1)), om("deg"), arg("e", row(kids)));
+    case "mroot": return om("rad", arg("deg", omml(b)), arg("e", omml(a)));
+    case "mover": case "munder": case "munderover": {
+      const pos = n.localName === "mover" ? "top" : "bot", mark = !c && b.localName === "mo" && b.textContent, e = arg("e", omml(a));
+      if (/^[‾_]$/.test(mark)) return om("bar", om("barPr", val("pos", pos)), e);
+      if (/^[⏞⏟]$/.test(mark)) return om("groupChr", om("groupChrPr", val("chr", mark), val("pos", pos), val("vertJc", pos === "top" ? "bot" : "top")), e);
+      if (pos === "top" && accents[mark]) return om("acc", om("accPr", val("chr", accents[mark])), e);
+      // Temml spaces out an arrow with an empty limit
+      if (b.localName === "mspace") return omml(a);
+      const [under, over] = pos === "top" ? [, b] : [b, c];
+      const low = under ? om("limLow", e, arg("lim", omml(under))) : omml(a);
+      return over ? om("limUpp", arg("e", low), arg("lim", omml(over))) : low;
+    }
+    case "mtable": {
+      // Temml centers a numbered equation between empty cells of half the width
+      const rows = kids.map((tr) => [...tr.children].filter((td) => td.textContent || td.style.width !== "50%"));
+      // Word aligns the lines of an equation array at every other &, the ones between need a gap
+      if (n.classList.contains("tml-jot")) return om("eqArr", ...rows.map((cells) => arg("e", cells.map((td, i) => (i && i % 2 === 0 ? run("\u2003") : "") + omml(td)).join(run("&")))));
+      const columns = rows.reduce((a, b) => (b.length > a.length ? b : a)).map((td) => om("mc", om("mcPr", val("count", 1), val("mcJc", /left|right/.exec(td.className)?.[0] ?? "center"))));
+      return om("m", om("mPr", val("plcHide", 1), om("mcs", ...columns)), ...rows.map((cells) => om("mr", ...columns.map((_, i) => arg("e", cells[i] && omml(cells[i]))))));
+    }
+    case "menclose": {
+      const strike = { horizontalstrike: "strikeH", updiagonalstrike: "strikeBLTR", downdiagonalstrike: "strikeTLBR" };
+      return om("borderBox", om("borderBoxPr", ...["hideTop", "hideBot", "hideLeft", "hideRight"].map((h) => val(h, 1)), ...Object.keys(strike).filter((k) => n.getAttribute("notation").includes(k)).map((k) => val(strike[k], 1))), arg("e", row(kids)));
+    }
+    case "mphantom": return om("phant", om("phantPr", val("show", 0)), arg("e", row(kids)));
+  }
+  // Brackets that grow with their content, with an optional \middle one
+  if (fence(a, "postfix") && fence(kids.at(-1), "prefix") && kids.length > 1) {
+    const middle = (k) => k.getAttribute("form") === "infix" && k.getAttribute("stretchy") === "true";
+    const parts = kids.slice(1, -1).reduce((all, k) => (middle(k) ? all.push([]) : all.at(-1).push(k), all), [[]]);
+    return om("d", om("dPr", val("begChr", a.textContent), val("sepChr", kids.find(middle)?.textContent ?? ""), val("endChr", kids.at(-1).textContent)), ...parts.map((part) => arg("e", row(part))));
+  }
+  return n.style.border ? om("borderBox", arg("e", row(kids))) : row(kids);
+}
+
+function equation(t) {
+  const xml = om("oMath", omml(new DOMParser().parseFromString(t.mathml, "text/html").querySelector("math")));
+  return ImportedXmlComponent.fromXmlString(t.block ? om("oMathPara", xml) : xml);
 }
 
 function inline(tokens = [], style = {}) {
@@ -264,6 +379,8 @@ function inline(tokens = [], style = {}) {
         return [t.href.startsWith("#") ? new InternalHyperlink({ anchor: t.href.slice(1), children }) : new ExternalHyperlink({ link: t.href, children })];
       }
       case "br": return [new TextRun({ break: 1 })];
+      // Word centers an equation that is alone in its paragraph or table cell, a space next to it keeps it inline
+      case "math": return [equation(t), ...(tokens.length > 1 ? [] : [new TextRun(" ")])];
       // marked yields inline tags as separate open and close tokens, so they toggle the style of the siblings in between
       case "html": {
         const [, close, tag] = /^<(\/?)(\w+)/.exec(t.text.trim().toLowerCase()) ?? [];
@@ -305,6 +422,7 @@ function blocks(tokens, indent = 0) {
     switch (t.type) {
       case "heading": return [new Paragraph({ heading: HeadingLevel[`HEADING_${t.depth}`], children: inline(t.tokens), spacing: { after: 200 } })];
       case "paragraph": case "text": return [new Paragraph({ children: inline(t.tokens ?? [t]), spacing: { after: 120 }, indent: { left: indent } })];
+      case "math": return [new Paragraph({ children: [equation(t)], spacing: { after: 120 }, indent: { left: indent } })];
       case "list": return list(t, indent);
       case "blockquote": return blocks(t.tokens, indent + 720);
       case "code": {
@@ -342,7 +460,7 @@ const htmlDoc = (text, title = "") => `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
-<title>${title.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`)}</title>
+<title>${escaped(title)}</title>
 <style>
   @page { margin: 2cm; }
   body { font-family: Arial, sans-serif; line-height: 1.6; color: #000; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
@@ -357,6 +475,7 @@ const htmlDoc = (text, title = "") => `<!doctype html>
   hr { border: 0; border-top: 1px solid #e5e7eb; }
   a { color: #3b82f6; }
 ${hlCss}
+${mathCss}
   @media print { pre { white-space: pre-wrap; } pre, tr, img, blockquote { break-inside: avoid; } h1, h2, h3, h4, h5, h6 { break-after: avoid; } }
 </style>
 </head>
