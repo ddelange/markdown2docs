@@ -56,6 +56,8 @@
   .preview:empty::before { content: "Your markdown preview will appear here..."; display: block; padding: 2rem 0; text-align: center; font-style: italic; color: var(--faint); }
   .controls { display: flex; flex-direction: column; gap: 1rem; container-type: inline-size; }
   .controls label { font-size: .875rem; font-weight: 500; color: var(--muted); }
+  .options { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; }
+  .options input { margin: 0 .375rem 0 0; accent-color: var(--accent); vertical-align: -.1em; }
   .name { display: flex; margin-top: .5rem; }
   .name input { flex: 1; min-width: 0; padding: .5rem 1rem; border: 1px solid var(--border); border-radius: .75rem 0 0 .75rem; background: var(--card); color: inherit; font: inherit; }
   .name span { padding: .5rem 1rem; border: 1px solid var(--border); border-left: 0; border-radius: 0 .75rem .75rem 0; background: var(--field); color: var(--muted); font-size: .875rem; }
@@ -173,7 +175,7 @@ class Window:
     <div class="box preview" id="preview"></div>
     <div class="controls">
       <div>
-        <label for="name">Document Name</label>
+        <div class="options"><label for="name">Document Name</label><label title="Turn off for text wrapped at a fixed line length"><input type="checkbox" id="breaks" checked>Preserve newlines</label></div>
         <div class="name"><input id="name" value="document" placeholder="Enter file name"><span>.docx</span></div>
       </div>
       <div class="buttons">
@@ -225,10 +227,15 @@ function highlight(text, lang = "") {
   const language = lang.match(/^\S*/)[0];
   return hljs.getLanguage(language) ? hljs.highlight(text, { language }).value : false;
 }
-// A newline in a paragraph becomes a line break, like in GitHub comments, but one right after a typed <br> adds no second break
-marked.use({ breaks: true, tokenizer: { tag(src) {
+// With breaks on, a newline in a paragraph becomes a line break, but one right after a typed <br> adds no second break
+marked.use({ tokenizer: { tag(src) {
   const raw = /^<br\b[^>]*> *\n/i.exec(src)?.[0];
   return raw ? { type: "br", raw } : false;
+}, inlineText(src) {
+  // With breaks off, a newline becomes a space, because Teams drops a raw one and some .docx readers break the line at it
+  const token = marked.Tokenizer.prototype.inlineText.call(this, src);
+  if (token) token.text = token.text.replace(/ *\n */g, " ");
+  return token;
 } } });
 marked.use({ renderer: { code({ text, lang }) {
   // Teams drops a newline at either end of a pasted text node, so code lines break with <br>
@@ -392,6 +399,7 @@ function save(blob, filename) {
 }
 
 function render() {
+  marked.setOptions({ breaks: $("breaks").checked });
   preview.innerHTML = md.value.trim() ? toHtml(md.value) : "";
   // Absolute line numbers sit where their line starts, also above a wrapped line, and the trailing space keeps a final empty line
   const lines = hljs.highlight(md.value, { language: "markdown" }).value.split("\n");
@@ -412,6 +420,7 @@ async function load(file) {
 }
 
 md.addEventListener("input", render);
+$("breaks").addEventListener("change", render);
 md.addEventListener("scroll", () => (hl.scrollTop = md.scrollTop));
 $("file").addEventListener("change", (e) => load(e.target.files[0]));
 
@@ -463,7 +472,7 @@ $("copy").addEventListener("click", async () => {
 $("share").addEventListener("click", async () => {
   // Safari only allows clipboard writes that start in the click, so the item gets the link as a promise
   const link = pack(md.value).then((data) => {
-    history.replaceState(null, "", `#md=${data}`);
+    history.replaceState(null, "", `#md=${data}${$("breaks").checked ? "" : "&breaks=0"}`);
     return new Blob([location.href], { type: "text/plain" });
   });
   try {
@@ -475,8 +484,11 @@ $("share").addEventListener("click", async () => {
   }
 });
 
-const shared = new URLSearchParams(location.hash.slice(1)).get("md");
-if (shared) md.value = await unpack(shared).catch((e) => (console.error(e), flash("This share link is broken", true), md.value));
+const params = new URLSearchParams(location.hash.slice(1)), shared = params.get("md");
+if (shared) {
+  $("breaks").checked = params.get("breaks") !== "0";
+  md.value = await unpack(shared).catch((e) => (console.error(e), flash("This share link is broken", true), md.value));
+}
 render();
 </script>
 </body>
